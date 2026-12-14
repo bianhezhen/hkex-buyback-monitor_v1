@@ -48,7 +48,10 @@ const leaders=companies.slice().sort((a,b)=>b.w.hkd-a.w.hkd).filter(c=>c.w.hkd>0
 const names=leaders.map(c=>c.name).join("、");
 const concentration=leaders.reduce((s,c)=>s+c.w.hkd,0)/stats.w.hkd;
 const lead=leaders.length ? "近 7 天，"+names+"的港币回购额居前，合计占同期总额的 "+pct(concentration*100)+"。" : "近 7 天未见港币场内回购。";
-el("lead").textContent=lead+"其间有 "+started.length+" 家启动或恢复回购。此前活跃的公司中，"+stopped.length+" 家已有至少 30 天未见场内回购。";
+const comparison = stats.w.dates && stats.prevWeek.dates
+  ? "近 7 天与此前 7 天分别有 "+stats.w.dates+" 天和 "+stats.prevWeek.dates+" 天录得港币回购。按有记录的日期平均，每天回购 "+amount(stats.w.hkd/stats.w.dates)+" 亿港元，较前期"+delta(stats.w.hkd/stats.w.dates,stats.prevWeek.hkd/stats.prevWeek.dates)+"。"
+  : "";
+el("lead").textContent=comparison+lead+"其间有 "+started.length+" 家启动或恢复回购。此前活跃的公司中，"+stopped.length+" 家已有至少 30 天未见场内回购。";
 el("windows").textContent="以 "+data.date+" 为截止日。近 30 天从 "+data.month+" 起，近 7 天从 "+data.week+" 起，均含首尾两天。按股票代码计数，金额比较未按交易日数量调整。今年有 "+stats.y.other+" 笔非港币或金额不明的交易不计入港币金额，股数及天数仍保留。";
 const eligible=companies.filter(c=>c.ratio!=null).length;
 el("capital").textContent="年内回购占比估算 = 年内场内购回股数 ÷ 年内首份可用场内回购报表所列期初已发行股份总数（含库存股）。分母取自报表，日期未必为 1 月 1 日。未使用授权期累计百分比，回购也不等于净注销。共 "+eligible+" 家可估算，"+companies.filter(c=>c.unstable).length+" 家期初股本最大值较最小值高逾 25%，另有 "+companies.filter(c=>!c.base).length+" 家缺少分母。";
@@ -67,7 +70,7 @@ for(const [key,[label]] of Object.entries(groups)) {
   add(row,"strong",label);
   add(row,"span",list.length+" 家");
   add(row,"p",list.slice(0,3).map(c=>{
-   const desc={start:c.signals.start, large:pct(c.ratio), steady:"30 天内回购 "+c.m.days+" 天",pause:"已停 "+c.age+" 天",small:wan(c.y.hkd)+" 万港元"};
+   const desc={start:c.signals.start, large:pct(c.ratio), steady:"30 天内回购 "+c.m.days+" 天",pause:c.age+" 天未见",small:c.y.hkd.toLocaleString("zh-CN")+" 港元"};
    return c.name+" "+desc[key];
   }).join("　·　")||"暂无符合条件的公司");
  }

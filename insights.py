@@ -51,6 +51,10 @@ def analyze(reports, months, today):
 
     companies = []
     stats = {k: {"companies": 0, "hkd": 0, "other": 0} for k in ("y", "m", "w", "prevWeek", "prevMonth")}
+    active_days = {day for code, day, shares, ccy, amount in unique if ccy == "HKD" and amount}
+    stats["w"]["dates"] = sum(day >= week.isoformat() for day in active_days)
+    stats["prevWeek"]["dates"] = sum((week - timedelta(days=7)).isoformat() <= day < week.isoformat()
+                                     for day in active_days)
     for code, rows in sorted(groups.items()):
         rows.sort(key=lambda r: r[0])
         samples = {"y": window(rows, start), "m": window(rows, month), "w": window(rows, week),
@@ -110,8 +114,9 @@ def write_insights(reports_path, months, output, today):
     reports = json.loads(reports_path.read_text(encoding="utf-8"))
     result = analyze(reports, months, today)
     payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"), default=str, allow_nan=False)
-    html = Path("templates/insights.html").read_text(encoding="utf-8")
-    html = html.replace("/* SCRIPT */", Path("templates/insights.js").read_text(encoding="utf-8"))
+    templates = Path(__file__).resolve().parent / "templates"
+    html = (templates / "insights.html").read_text(encoding="utf-8")
+    html = html.replace("/* SCRIPT */", (templates / "insights.js").read_text(encoding="utf-8"))
     output.write_text(html.replace("{{data}}", payload.replace("<", r"\u003c")), encoding="utf-8")
     print(f"Insights: {len(result['companies'])} stocks. Latest transaction: {result['latest']}")
 

@@ -2,7 +2,7 @@
 
 自动抓取 **港交所股份购回报表（Share Buyback Reports）** 的监控工具。从 HKEX 披露易拉取指定港股或全市场的回购公告，解析 FF305「翌日披露報表」PDF 的回购明细字段，按滚动窗口生成去重的 HTML 报告并可选发送邮件。
 
-[本地报告首页](docs/index.html) · [GitHub Pages 上线步骤](#github-pages-上线步骤) · [配置每日邮件和自选股](#github-actions-定时推送)
+[在线报告](https://bianhezhen.github.io/hkex-buyback-monitor_v1/) · [时间筛选](#全市场时间筛选) · [每日更新](#github-pages-每日更新) · [可选邮件](#github-actions-定时推送)
 
 参考工程：
 - `hkex-monitor-main/` — 权益披露 DI 监控，复用邮件/模板样式
@@ -17,7 +17,7 @@
 | `run_latest.py` | 每日增量邮件推送（`news_id` 去重） | HKEX 搜索 API | 邮件（SMTP） |
 | `send_buyback_mail.py` | 监控 `tickers.txt`，命中即发邮件（摘要 + PDF 详情） | HKEX 搜索 API + PDF | 邮件（SMTP） |
 | `generate_html.py` | 按 `tickers.txt` 监控名单抓取，生成摘要 HTML | HKEX 搜索 API | HTML 文件 |
-| `generate_all_html.py` | **全市场**一次抓取（`stockId=-1`），秒级 | HKEX 搜索 API（单次请求） | HTML 文件 |
+| `generate_all_html.py` | **全市场**按月抓取（`stockId=-1`） | HKEX 搜索 API | HTML 文件 |
 | `generate_detail_html.py` | 下载每个公告 PDF，**解析回购明细字段** | HKEX 搜索 API + PDF | HTML 文件 |
 
 ---
@@ -36,12 +36,17 @@ hkex-buyback-monitor/
 ├── generate_detail_html.py   # 详情 HTML（PDF 解析后）
 ├── tickers.txt               # 本地自选股，Git 忽略
 ├── requirements.txt          # httpx + backoff + pdfplumber
-├── docs/                     # Pages 首页和两份指定的 HTML 报告
+├── docs/                     # 首页模板和两份历史报告
+├── templates/                # 两份动态报告共用的 HTML、CSS、JS
+├── report_dates.py           # 网页和全市场命令行共用的日期规则
+├── collect_market.py         # 分月获取全市场公告并解析缺失的 PDF
+├── build_site.py             # 生成可发布的网站及按年切分的数据
 ├── data/
 │   └── previous_data.json    # 本地去重状态，Git 忽略
 └── .github/workflows/
-    ├── pages.yml             # 发布静态报告
-    └── run_daily.yml         # 自选股增量邮件
+    ├── pages.yml             # 每日生成及部署全市场网站
+    ├── market.yml            # 按月采集，供 pages.yml 调用
+    └── run_daily.yml         # 可选的全市场增量邮件
 ```
 
 > 新报告默认写到 `~/HK_Reports/hkex-buyback-monitor/`，可用 `-o` 指定路径。生成报告不会自动替换已发布的快照。
@@ -52,7 +57,7 @@ hkex-buyback-monitor/
 
 - **搜索接口**：`https://www1.hkexnews.hk/search/titleSearchServlet.do`
   - 回购专用参数：`t1code=50000, t2code=50100, t2Gcode=-2`（取自 `HKEXDownloader.py :: HKParams.BUYBACK_PARAMS`）
-  - `stockId=<id>` → 按股票过滤；`stockId=-1` → 全市场一次拉取
+  - `stockId=<id>` → 按股票过滤；`stockId=-1` → 全市场按月拉取
 - **stockId 解析**：`https://www1.hkexnews.hk/search/prefix.do`（JSONP）
 - **PDF 下载**：`https://www1.hkexnews.hk{FILE_LINK}`（各公告的 FILE_LINK 字段）
 - **PDF 解析**：`pdfplumber` 提取文本 → 正则匹配 FF305 表单字段
@@ -147,7 +152,7 @@ python3 send_buyback_mail.py --force-send
 
 ### 3. `generate_html.py` — 摘要 HTML（监控名单模式）
 
-按 `tickers.txt` 逐只查询，适合有明确关注名单场景。并发抓取，默认 20 worker / 10 rps。CLI 与 `generate_detail_html.py` / `generate_all_html.py` 对齐，默认窗口为**本年至今（YTD）**。
+按 `tickers.txt` 逐只查询，适合有明确关注名单场景。并发抓取，默认 20 worker / 10 rps。默认窗口为**本年至今（YTD）**。
 
 ```bash
 # 默认：YTD（本年 1/1 → 今天），全部 tickers.txt
@@ -177,7 +182,23 @@ python3 generate_html.py --start 2026-01-01 00700 -o tencent.html
 
 ### 4. `generate_all_html.py` — 摘要 HTML（全市场模式）
 
-**一次 HTTP 请求**拉取窗口内全市场回购公告，秒级完成，适合不限股票池的日常巡检。CLI 与 `generate_detail_html.py` 对齐，默认窗口为**本年至今（YTD）**。
+全市场公告按自然月分段查询，默认从今年 1 月 1 日到今天。
+
+#### 全市场时间筛选
+
+网页和 `generate_all_html.py`、`generate_all_detail_html.py` 共用七个时间选项。网页按最近一次发布时的香港日期计算，命令行按 `--end` 计算，默认用本机今天。
+
+| 快选 | 命令行 `--period` | 网站参数 |
+|---|---|---|
+| 今年以来（默认） | `ytd` | `?period=ytd` |
+| 昨天 | `yesterday` | `?period=yesterday` |
+| 最近 1 周 | `1w` | `?period=1w` |
+| 最近 30 天 | `30d` | `?period=30d` |
+| 最近 6 个月 | `6m` | `?period=6m` |
+| 最近 3 年 | `3y` | `?period=3y` |
+| 最近 5 年 | `5y` | `?period=5y` |
+
+最近 1 周和最近 30 天包含截止日，分别取 7 天和 30 天。月、年区间从对应日开始，遇没有对应日的月份取该月末日。所有区间均含起止日。可在网站直接输入日期及股票代码，复制筛选后的网址分享，例如[按月查询腾讯回购明细](https://bianhezhen.github.io/hkex-buyback-monitor_v1/details.html?from=2026-03-01&to=2026-03-31&q=00700)。
 
 ```bash
 # 默认：YTD（本年 1/1 → 今天）
@@ -186,8 +207,11 @@ python3 generate_all_html.py
 # 最近 30 天（滚动窗口）
 python3 generate_all_html.py --days 30
 
-# 最近 1 天
+# 仅截止日当天、昨天、最近 1 周
 python3 generate_all_html.py --days 1
+python3 generate_all_html.py --period yesterday
+python3 generate_all_html.py --period 1w
+python3 generate_all_detail_html.py --no-filter --period 30d
 
 # 显式起止日期
 python3 generate_all_html.py --start 2026-01-01 --end 2026-04-11
@@ -200,12 +224,10 @@ python3 generate_all_html.py --days 1 -o today.html
 python3 generate_all_html.py --start 2026-01-01 -o custom.html
 ```
 
-**参数优先级**：`--days` > `--start` > 默认 `YTD`。`--end` 缺省为今天。
+`--period`、`--days`、`--start` 三选一，均可配合 `--end`。全市场命令行以公告日期查询，生成静态文件。网站可在已有数据内按回购日重新筛选明细。
 **支持的日期格式**：`YYYY-MM-DD` / `YYYY/MM/DD` / `YYYYMMDD`。
 
 默认输出：`~/HK_Reports/hkex-buyback-monitor/hkex_buyback_all_{START}_{END}.html`
-
-> 与 `generate_html.py` 的区别：前者遍历 `tickers.txt` 做 N 次请求；后者一次 `stockId=-1` 拉全市场，速度差 3 个数量级。两个脚本输出的 HTML 结构完全一致，可无缝切换。
 
 ### 5. `generate_detail_html.py` — 详情 HTML（PDF 解析）
 
@@ -348,58 +370,53 @@ python3 generate_detail_html.py --days 7 00700 -o tencent.html
 
 ---
 
-## GitHub Pages 上线步骤
+## GitHub Pages 每日更新
 
-同一个仓库托管 Python 源码、工作流和网站。Pages 仅发布下列文件，发布时无需邮箱或自选股。
+[首页](https://bianhezhen.github.io/hkex-buyback-monitor_v1/)保留原始的 2026 年 3 月明细和 4 月公告两份快照，并提供三个动态入口。
 
-| 入口 | 内容 |
-|---|---|
-| [index.html](docs/index.html) | 报告首页 |
-| [hkex_buyback_detail_20260301_20260331.html](docs/hkex_buyback_detail_20260301_20260331.html) | 腾讯控股回购明细，原报告含一条 4 月 1 日的记录 |
-| [hkex_buyback_20260404_20260411.html](docs/hkex_buyback_20260404_20260411.html) | 腾讯控股和小米集团回购公告 |
+- [回购洞察](https://bianhezhen.github.io/hkex-buyback-monitor_v1/insights.html) 对照今年以来、最近 30 天和最近 7 天的主板与 GEM 场内回购。股数取港交所逐日购回报告，比例采用本年首份可用场内回购公告披露的期初股本估算。点击占比及回购日可以核对原文。
 
-1. 在 GitHub [新建空仓库](https://github.com/new)，无需预建 README。**公开仓库的源码也公开**。GitHub Free 的 Pages 需要公开仓库，私有仓库请先核对 [Pages 套餐支持](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages)。
-2. 在本项目根目录执行以下命令。首次初始化使用 `main`，已初始化的仓库可跳过第一行。
+- [回购公告汇总](https://bianhezhen.github.io/hkex-buyback-monitor_v1/announcements.html)按公告日期筛选。已作废公告会加上标记。
+- [回购明细](https://bianhezhen.github.io/hkex-buyback-monitor_v1/details.html)按实际回购日筛选，只显示可解析出回购日期的记录，排除已作废公告和重复交易记录。多笔回购的合并表、不同币种或非标准表格请核对原文。授权累计值是公告中的字段，与网页选择的日期范围无关。
 
-   ```bash
-   git init -b main
-   git add .gitignore .github/workflows docs README.md requirements.txt all_tickers.txt *.py
-   git diff --cached --name-only
-   ```
+[Publish HKEX Pages](.github/workflows/pages.yml) 在北京时间每天 07:00（前一天 UTC 23:00）计划执行。整点可能排队，页面显示实际生成时间。可在 **Actions → Publish HKEX Pages → Run workflow** 手动刷新。首次设置时在 **Settings → Pages → Source** 选择 **GitHub Actions**，默认分支为 `main`。
 
-   确认清单中没有 `tickers.txt`、`.email_sender.local`、`data/`、`output/`、`.claude/` 或其他个人文件。`all_tickers.txt` 是全市场名单。请使用 Git 推送，直接拖入整个目录上传会绕过本地忽略规则。
+[采集工作流](.github/workflows/market.yml) 按月抓取五年内的全市场公告。首次生成需要下载和解析历史 PDF。之后复用缓存，每天检查本月和上月的修订，补齐缺失月份。已结束月份更早的修订需清理相应缓存后手动重建。缺少月份、查询被截断或发生大量下载失败时，工作流停止部署，保留上次成功的网站。
 
-3. 将下方地址替换为新仓库的实际地址后推送。
+发布目录只含网站静态资源、两份快照和分年度的公开报告数据。邮件配置、个人自选股和工作流临时文件不进入网站。GitHub 的定时任务可能延迟，公开仓库长期无活动时需留意[定时任务停用规则](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)。
 
-   ```bash
-   git commit -m "Add HKEX monitor and two public reports"
-   git remote add origin https://github.com/OWNER/REPO.git
-   git push -u origin main
-   ```
+### 本地验证
 
-4. 在仓库 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**，使用已有的 [pages.yml](.github/workflows/pages.yml)。首次推送若早于开启 Pages，进入 **Actions → Publish HKEX Pages → Run workflow**，选择 `main` 重新运行。
-5. 部署成功后在 **Settings → Pages → Visit site** 打开首页。默认项目地址为 `https://OWNER.github.io/REPO/`。在此地址后加表中的 HTML 文件名即可直达报告，网址中无需加 `docs/`。
+在项目根目录运行以下命令，访问 [本机首页](http://localhost:8888/) 或 [回购洞察](http://localhost:8888/insights.html)。
 
-推送 `main` 上的 `docs/` 或 `pages.yml` 变更会自动部署。要更换报告日期，请同时更新 `docs/index.html` 的链接和说明、`.gitignore` 的文件清单及 `pages.yml` 的打包清单。只改 Python 代码或运行邮件任务不会更新页面。
+```bash
+python3 -m pip install -r requirements-local.txt
+uvicorn app:app --host 0.0.0.0 --port 8888
+```
+
+也可进入 `pwa/backend`，执行 `python3 -m pip install -r requirements.txt` 后使用同一启动命令。健康检查为 [GET /api/health](http://localhost:8888/api/health)。
+
+`0.0.0.0` 会监听所有网络接口。仅需本机访问时可使用 `127.0.0.1`。服务只提供公开页面和按年度拆分的数据。使用完整本地缓存时启动会重新生成预览，修改模板后重启即可。没有缓存时优先读取 `site/`，否则仅显示两个原始快照。
+
+完整数据和网站都不提交 Git。新克隆若需重建，可下载最近一次成功的 Pages 产物并把网站解包到 `site/`，或在本地执行以下命令。首次解析五年 PDF 耗时较长。
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 official_reports.py daily-reports.json
+python3 -c 'from collect_market import market_months,collect; from datetime import date; today=date.today(); [collect(m, today) for m in market_months(today)]'
+python3 build_site.py site
+```
+
+[五类回购观察](insights.py) 汇总近 30 天内启动或间隔至少 60 天后恢复、年内估算占比至少 1%、近期持续回购、活跃后至少 7 天未见新交易、小额低频五类公司。详细阈值显示在页面中。停顿和象征式回购属于数据筛选，无法据此认定回购计划已终止或推断管理层动机。
 
 ## GitHub Actions 定时推送
 
-在 **Settings → Secrets and variables → Actions → Secrets → New repository secret** 分别创建下列 [仓库 Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)。
+[Optional buyback email](.github/workflows/run_daily.yml) 独立控制全市场增量邮件。公开网页和该邮件任务均不读取个人自选股。邮件默认关闭，关闭时手动触发也会跳过。
 
-| 名称 | 值 |
-|---|---|
-| `HKEX_TICKERS` | 粘贴本地 `tickers.txt` 内容，每行一只。macOS 下可在项目目录执行 `pbcopy < tickers.txt` 后粘贴 |
-| `HKEX_EMAIL_SENDER` | 163 发件邮箱 |
-| `HKEX_EMAIL_PASS` | 163 邮箱的 SMTP 授权码 |
-| `HKEX_DEDUP_KEY` | 单独生成一次的随机字符串，用于掩盖缓存中的公告编号。macOS 可用 `openssl rand -hex 32 \| pbcopy` 生成并复制 |
-| `HKEX_EMAIL_RECEIVERS` | 可选。多个收件地址用英文逗号分隔，留空会发给自己 |
+1. 如需发信，先在 **Settings → Secrets and variables → Actions → Secrets** 新增 `HKEX_EMAIL_SENDER`（163 发件邮箱）和 `HKEX_EMAIL_PASS`（SMTP 授权码）。可选的 `HKEX_EMAIL_RECEIVERS` 用英文逗号分隔，缺省发给自己。可选的 `HKEX_DEDUP_KEY` 用于以 HMAC 摘要缓存公告编号。
+2. 在 **Variables** 中把 `ENABLE_DAILY_EMAIL` 改为 `true`，计划每天北京时间 07:00 查询昨天和今天的新公告。无新增时不发信。改回 `false` 即可关闭，网页照常更新。
 
-1. 在 **Actions → HKEX Buyback Daily → Run workflow** 选择 `main` 手动运行。默认回看 1 天，发现新公告会实际发信。
-2. 需要每日执行时，在 **Settings → Secrets and variables → Actions → Variables** 新建仓库变量 `ENABLE_DAILY_EMAIL`，值为 `true`。定时任务计划在香港时间每天 08:30 运行。删除该变量即可停用定时邮件。
-
-每次运行时，[run_daily.yml](.github/workflows/run_daily.yml) 把 `HKEX_TICKERS` 写入运行器临时目录，通过 `TICKERS_FILE` 传给脚本。**本地修改名单后，请同步更新这个 Secret**。也可用已登录的 GitHub CLI 执行 `gh secret set HKEX_TICKERS < tickers.txt`。
-
-本地继续使用原始公告编号去重。Actions 仅缓存公告编号的 HMAC 摘要和更新时间，不向仓库写入状态。缓存被清理或更换 `HKEX_DEDUP_KEY` 后，查询窗口内的旧公告可能再次发送。为避免日志泄露个股与邮箱，工作流只显示汇总和通用错误，排错时可在本地复现。
+本地 `python3 run_latest.py` 仍使用 `tickers.txt`。加 `--market` 则查询全市场。去重缓存失效或更换摘要密钥后，时间窗口内的公告可能再次发送。
 
 ---
 
@@ -418,8 +435,8 @@ python3 generate_detail_html.py --days 7 00700 -o tencent.html
    **修复**：新增 `_parse_hkex_dt()` 解析为 `datetime` 后再排序。
 
 3. **全市场模式 `rowRange=2000` 静默截断**（`fetch_buyback.py :: fetch_buyback_all`）
-   HKEX `titleSearchServlet` 不支持分页，超过 `rowRange` 直接截断。全市场 YTD 通常 3000–5000 条。
-   **修复**：全市场模式 `rowRange` 提到 `10000`；若仍截断则 WARN 日志提示缩窗口。
+   HKEX `titleSearchServlet` 不支持分页，超过 `rowRange` 直接截断。全年数据可能超过一万条。
+   **修复**：全市场模式按月查询，每次 `rowRange` 为 `10000`，并检查实际返回数量。
 
 4. **HKEX 多柜台证券代码含 HTML 标签**（`fetch_buyback.py :: normalize_stock_code`）
    如 `"00700<BR/>80700"`，旧逻辑会把整串 zfill 成 `00700<BR/>80700`。
@@ -429,7 +446,7 @@ python3 generate_detail_html.py --days 7 00700 -o tencent.html
 
 ## 已知限制
 
-1. **HKEX 全市场查询 `rowRange` 截断**（重要） — HKEX 的 `titleSearchServlet` **不支持分页**（`pageNo` 参数无效），且默认 `rowRange=2000`，超出部分被**静默截断**，不报错、不提示。全市场 YTD 回购公告量通常在 3000–5000 条。当前代码已将全市场模式的 `rowRange` 提高到 `10000`，覆盖大多数场景。若日志中出现 `results truncated` 警告，说明窗口内公告量超过 10000（极端情况），解决方案是**缩小日期窗口**分段拉取
+1. **单月条数限制** — 若单个自然月超过 10,000 条，需再缩小查询区间。自动发布遇到截断会保留上一次成功的网站。
 2. **成交量占比列未实现** — PDF 不含当日成交量数据，需要外接行情源（Wind / Yahoo Finance / 富途 API）才能补齐
 3. **累计 YTD 金额/股数/比例只反映查询窗口** — HKEX PDF 只记录自决议日以来的 YTD 股数，不记录金额；且决议日可能在去年。详情表列 11/13/14 是窗口内滚动累加，列 10/12 是 PDF 原字段。若要真正的「从决议日以来金额」，需从决议日开始完整回溯整个窗口
 4. **HKEX 多柜台证券字段含 HTML 标签** — 全市场模式返回的 `STOCK_CODE` / `STOCK_NAME` / `TITLE` 等字段可能包含 `<BR/>` 等 HTML 标签（如 `00700<BR/>80700`）。代码已在 `normalize_stock_code` 和 `_clean_html` 中统一处理，但若 HKEX 改变标记格式可能需要更新
