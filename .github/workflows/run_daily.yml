@@ -47,23 +47,18 @@ jobs:
       - name: Fetch & email
         env:
           DAYS_BACK: ${{ github.event.inputs.days_back || '1' }}
-          TICKERS_FILE: ${{ runner.temp }}/tickers.txt
-          HKEX_TICKERS: ${{ secrets.HKEX_TICKERS }}
           HKEX_EMAIL_SENDER: ${{ secrets.HKEX_EMAIL_SENDER }}
           HKEX_EMAIL_RECEIVERS: ${{ secrets.HKEX_EMAIL_RECEIVERS }}
           HKEX_EMAIL_PASS: ${{ secrets.HKEX_EMAIL_PASS }}
           HKEX_DEDUP_KEY: ${{ secrets.HKEX_DEDUP_KEY }}
         run: |
-          : "${HKEX_TICKERS:?Set HKEX_TICKERS in Actions secrets}"
           : "${HKEX_EMAIL_SENDER:?Set HKEX_EMAIL_SENDER in Actions secrets}"
           : "${HKEX_EMAIL_PASS:?Set HKEX_EMAIL_PASS in Actions secrets}"
-          : "${HKEX_DEDUP_KEY:?Set HKEX_DEDUP_KEY in Actions secrets}"
           [[ "$DAYS_BACK" =~ ^[0-9]+$ ]] || exit 1
           umask 077
-          printf '%s\n' "$HKEX_TICKERS" > "$TICKERS_FILE"
-          # Network and SMTP errors may include individual tickers or addresses.
-          if ! python3 run_latest.py "$DAYS_BACK" 2>"$RUNNER_TEMP/monitor.err"; then
-            echo "::error::Monitor failed. Check the watchlist, SMTP settings and HKEX connectivity."
+          # SMTP errors may contain email addresses.
+          if ! python3 run_latest.py "$DAYS_BACK" --market 2>"$RUNNER_TEMP/monitor.err"; then
+            echo "::error::Monitor failed. Check SMTP settings and HKEX connectivity."
             exit 1
           fi
           if [[ -s "$RUNNER_TEMP/monitor.err" ]]; then

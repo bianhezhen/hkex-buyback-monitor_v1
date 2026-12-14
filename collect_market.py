@@ -17,6 +17,12 @@ def market_months(today: date) -> list[str]:
     return [f"{m // 12}-{m % 12 + 1:02d}" for m in range(current, current - 61, -1)]
 
 
+def months_to_fetch(today: date, folder: Path) -> list[str]:
+    # Check recent amendments. Older months are already in the site cache.
+    months = market_months(today)
+    return [m for m in months if m in months[:2] or not (folder / f"{m}.json").is_file()]
+
+
 def collect(month: str, today: date, folder: Path = Path("market-data")) -> None:
     from fetch_buyback import fetch_buyback_all
     from generate_detail_html import parse_items_to_details
@@ -64,7 +70,7 @@ if __name__ == "__main__":
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
     today = datetime.now(ZoneInfo("Asia/Hong_Kong")).date()
     if sys.argv[1] == "--months":
-        months = market_months(today)
+        months = months_to_fetch(today, Path("market-data"))
         if os.getenv("HISTORY_ONLY") == "true":
             months = [month for month in months if not month.startswith(str(today.year))]
         print(json.dumps(months))

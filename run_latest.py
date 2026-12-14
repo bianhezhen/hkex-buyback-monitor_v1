@@ -6,6 +6,7 @@ and email the *new* filings.
 CLI:
     python3 run_latest.py           # uses DAYS_BACK default
     python3 run_latest.py 3         # last 3 days
+    python3 run_latest.py 1 --market  # entire market, no watchlist
     python3 run_latest.py 7 --all   # force-send all (skip dedup)
 
 Env:
@@ -24,7 +25,7 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from fetch_buyback import BuybackItem, fetch_buyback_for_tickers
+from fetch_buyback import BuybackItem, fetch_market_window, fetch_buyback_for_tickers, group_by_stock
 from send_email import build_email_html, send_html_email
 
 # ---------------------------- Config ----------------------------
@@ -96,7 +97,7 @@ def _parse_args(argv: list[str]) -> tuple[int, bool]:
     for a in argv[1:]:
         if a == "--all":
             force_all = True
-        else:
+        elif a != "--market":
             positional.append(a)
     if positional:
         try:
@@ -115,13 +116,15 @@ def main() -> int:
     # end: tomorrow to cover today's full day of filings
     end_s = (today + timedelta(days=1)).strftime("%Y%m%d")
 
-    tickers = load_tickers()
-    if not tickers:
-        raise SystemExit("No stock codes in the watchlist.")
-    print(f"[buyback] window {start.isoformat()} → {today.isoformat()}  "
-          f"({days_back}d back), {len(tickers)} tickers")
-
-    results = fetch_buyback_for_tickers(tickers, start_s, end_s)
+    if "--market" in sys.argv:
+        items = fetch_market_window(start, today)
+        results = group_by_stock(item for item in items if not item.withdrawn)
+    else:
+        tickers = load_tickers()
+        if not tickers:
+            raise SystemExit("No stock codes in the watchlist.")
+        results = fetch_buyback_for_tickers(tickers, start_s, end_s)
+    print(f"[buyback] window {start.isoformat()} → {today.isoformat()}")
 
     # Dedup against previously-seen news IDs.
     seen = set() if force_all else load_seen()

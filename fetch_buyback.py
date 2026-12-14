@@ -26,11 +26,13 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, asdict
-from datetime import datetime
+from datetime import date, datetime
 from typing import Iterable
 
 import backoff
 import httpx
+
+from report_dates import month_windows
 
 logger = logging.getLogger(__name__)
 
@@ -399,7 +401,14 @@ def fetch_buyback_all(
     return items
 
 
-def group_by_stock(items: list[BuybackItem]) -> dict[str, list[BuybackItem]]:
+def fetch_market_window(start: date, end: date) -> list[BuybackItem]:
+    items = []
+    for first, last in month_windows(start, end):
+        items.extend(fetch_buyback_all(first.strftime("%Y%m%d"), last.strftime("%Y%m%d"), strict=True))
+    return items
+
+
+def group_by_stock(items: Iterable[BuybackItem]) -> dict[str, list[BuybackItem]]:
     out: dict[str, list[BuybackItem]] = {}
     for it in items:
         out.setdefault(it.stock_code, []).append(it)

@@ -31,3 +31,7 @@ venv/
 !/docs/index.html
 !/docs/hkex_buyback_detail_20260301_20260331.html
 !/docs/hkex_buyback_20260404_20260411.html
+
+/daily-cache/
+/daily-reports.json
+/site-preview/

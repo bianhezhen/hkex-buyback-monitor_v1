@@ -21,6 +21,12 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@v5
+        if: ${{ !inputs.history_only }}
+        with:
+          path: market-data
+          key: hkex-snapshot-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: hkex-snapshot-v1-
       - id: dates
         env:
           HISTORY_ONLY: ${{ inputs.history_only }}

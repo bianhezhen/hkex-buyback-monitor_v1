@@ -1,18 +1,12 @@
 """
-Generate an HKEX buyback HTML report for the *entire market* in one shot.
+Generate a full-market report using monthly queries to avoid row limits.
 
-Unlike ``generate_html.py`` (which iterates tickers from ``tickers.txt``),
-this script issues a single HKEX servlet query with ``stockId=-1`` — the
-servlet returns every buyback filing from every listed company in the
-requested date window. We then group by stock code and render the same
-digest table.
-
-CLI (mirrors generate_detail_html.py):
+CLI:
     # Default window: YTD (本年 1/1 → today)
     python3 generate_all_html.py
     # Explicit date window
     python3 generate_all_html.py --start 2026-01-01 --end 2026-04-11
-    # Rolling N-day window (overrides --start when supplied)
+    # Rolling N-day window
     python3 generate_all_html.py --days 30
     python3 generate_all_html.py --start 2026-01-01 -o custom.html
 """
@@ -21,10 +15,11 @@ from __future__ import annotations
 
 import argparse
 import sys
-from datetime import datetime, date, timedelta
+from datetime import datetime, date
 from pathlib import Path
 
-from fetch_buyback import fetch_buyback_all, group_by_stock
+from fetch_buyback import fetch_market_window, group_by_stock
+from report_dates import periods, resolve_window
 from send_email import build_email_html
 
 # ---------------------------- Config ----------------------------
@@ -44,13 +39,14 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         prog="generate_all_html.py",
         description="HKEX full-market buyback digest report",
     )
-    p.add_argument("--start", type=_parse_date,
+    window = p.add_mutually_exclusive_group()
+    window.add_argument("--period", choices=list(periods(date.today())),
+                        help="Quick date range, anchored at --end. Default: ytd.")
+    window.add_argument("--start", type=_parse_date,
                    help="Start date (YYYY-MM-DD). Default: Jan 1 of current year.")
     p.add_argument("--end", type=_parse_date,
                    help="End date (YYYY-MM-DD). Default: today.")
-    p.add_argument("--days", type=int,
-                   help="Rolling window in days ending at --end. "
-                        "Overrides --start when supplied.")
+    window.add_argument("--days", type=int, help="Number of calendar days including --end.")
     p.add_argument("-o", "--output", type=Path,
                    help="Output HTML path. Default: "
                         "output/hkex_buyback_all_<start>_<end>.html")
@@ -60,29 +56,18 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def main() -> int:
     args = _build_arg_parser().parse_args()
 
-    today = datetime.now().date()
-    end = args.end or today
-    if args.days is not None:
-        start = end - timedelta(days=args.days)
-    elif args.start is not None:
-        start = args.start
-    else:
-        # Default: YTD from 1 Jan of current year
-        start = date(today.year, 1, 1)
-
-    if start > end:
-        print(f"[error] start {start} is after end {end}", file=sys.stderr)
+    try:
+        start, end = resolve_window(args.end or date.today(), period=args.period,
+                                    start=args.start, days=args.days)
+    except ValueError as exc:
+        print(f"[error] {exc}", file=sys.stderr)
         return 2
-
-    start_s = start.strftime("%Y%m%d")
-    # +1 day so HKEX covers filings on the end day itself
-    end_s = (end + timedelta(days=1)).strftime("%Y%m%d")
 
     print(
         f"[buyback-all] window {start.isoformat()} → {end.isoformat()}, full market"
     )
 
-    items = fetch_buyback_all(start_s, end_s)
+    items = fetch_market_window(start, end)
     results = group_by_stock(items)
     print(f"[buyback-all] fetched {len(items)} filings across {len(results)} stocks")
 

@@ -1,11 +1,5 @@
 """
-Full-market detail buyback report — uses ``stockId=-1`` to fetch the full
-market filing list in ONE request, then downloads + parses every PDF.
-
-Much faster than ``generate_detail_html.py`` (which iterates tickers one by
-one): Phase 1 here is a single HTTP call (vs. 2000+), so the bottleneck is
-only Phase 2 PDF downloads (proportional to actual filings, not ticker
-universe size).
+Generate a full-market report using monthly queries to avoid row limits.
 
 Reads ``filter_tickers.txt`` as a whitelist filter — if a filing's stock code
 is NOT in the list, the filing is skipped. Pass ``--no-filter`` to include
@@ -29,11 +23,11 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import datetime, date, timedelta
+from datetime import date
 from pathlib import Path
 
 from fetch_buyback import (
-    fetch_buyback_all,
+    fetch_market_window,
     normalize_stock_code,
 )
 from generate_detail_html import (
@@ -43,6 +37,7 @@ from generate_detail_html import (
     OUTPUT_DIR,
 )
 from parse_buyback_pdf import BuybackDetail
+from report_dates import periods, resolve_window
 
 logger = logging.getLogger(__name__)
 
@@ -77,13 +72,14 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="generate_all_detail_html.py",
         description="Full-market HKEX buyback detail report (PDF parsing)",
     )
-    p.add_argument("--start", type=_parse_date,
+    window = p.add_mutually_exclusive_group()
+    window.add_argument("--period", choices=list(periods(date.today())),
+                        help="Quick date range, anchored at --end. Default: ytd.")
+    window.add_argument("--start", type=_parse_date,
                    help="Start date (YYYY-MM-DD). Default: Jan 1 of current year.")
     p.add_argument("--end", type=_parse_date,
                    help="End date (YYYY-MM-DD). Default: today.")
-    p.add_argument("--days", type=int,
-                   help="Rolling window in days ending at --end. "
-                        "Overrides --start when supplied.")
+    window.add_argument("--days", type=int, help="Calendar days including --end.")
     p.add_argument("--no-filter", action="store_true",
                    help="Skip filter_tickers.txt filter — include every filing.")
     p.add_argument("-o", "--output", type=Path,
@@ -95,26 +91,16 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     args = _build_parser().parse_args()
 
-    today = datetime.now().date()
-    end = args.end or today
-    if args.days is not None:
-        start = end - timedelta(days=args.days)
-    elif args.start is not None:
-        start = args.start
-    else:
-        start = date(today.year, 1, 1)
-
-    if start > end:
-        print(f"[error] start {start} is after end {end}", file=sys.stderr)
+    try:
+        start, end = resolve_window(args.end or date.today(), period=args.period,
+                                    start=args.start, days=args.days)
+    except ValueError as exc:
+        print(f"[error] {exc}", file=sys.stderr)
         return 2
-
-    # ── Phase 1: one-shot all-market filing list ──────────────────
-    start_s = start.strftime("%Y%m%d")
-    end_s = (end + timedelta(days=1)).strftime("%Y%m%d")
 
     print(f"[all-detail] window {start.isoformat()} → {end.isoformat()}, "
           "full market (stockId=-1)")
-    items = fetch_buyback_all(start_s, end_s)
+    items = [item for item in fetch_market_window(start, end) if not item.withdrawn]
     print(f"[all-detail] fetched {len(items)} filings")
 
     # ── Optional whitelist filter ─────────────────────────────────

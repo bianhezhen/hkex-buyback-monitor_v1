@@ -1,43 +1,99 @@
 name: Publish HKEX Pages
 
 on:
+  schedule:
+    # 23:00 UTC on the previous day is 07:00 in Hong Kong and Shanghai.
+    - cron: '0 23 * * *'
   push:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'templates/**'
+      - 'build_site.py'
+      - 'report_dates.py'
+      - 'official_reports.py'
+      - 'insights.py'
+      - 'collect_market.py'
+      - 'fetch_buyback.py'
+      - 'generate_detail_html.py'
+      - 'parse_buyback_pdf.py'
+      - 'requirements.txt'
+      - '.github/workflows/market.yml'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  market:
     if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/market.yml
+  daily-reports:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python3 -m pip install -r requirements.txt
+      - uses: actions/cache@v5
+        with:
+          path: daily-cache
+          key: hkex-daily-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: hkex-daily-v1-
+      - run: python3 -u official_reports.py daily-reports.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repurchase-reports
+          path: daily-reports.json
+          if-no-files-found: error
+          retention-days: 1
+  build:
+    needs: [market, daily-reports]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - uses: actions/cache@v5
+        with:
+          path: market-data
+          key: hkex-snapshot-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: hkex-snapshot-v1-
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: filings-*
+          merge-multiple: true
+          path: market-data
+      - uses: actions/download-artifact@v4
+        with:
+          name: repurchase-reports
+      - run: python3 build_site.py
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+  deploy:
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/configure-pages@v5
-      - name: Stage only the index and two approved reports
-        run: |
-          mkdir "$RUNNER_TEMP/site"
-          for file in index.html hkex_buyback_detail_20260301_20260331.html hkex_buyback_20260404_20260411.html; do
-            test -s "docs/$file" && test ! -L "docs/$file" || exit 1
-            install -m 644 "docs/$file" "$RUNNER_TEMP/site/"
-          done
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: ${{ runner.temp }}/site
       - id: deployment
         uses: actions/deploy-pages@v4
