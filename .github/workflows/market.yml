@@ -3,6 +3,11 @@ name: Collect HKEX filings
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      history_only:
+        type: boolean
+        default: false
+        description: "Preload previous calendar years only"
 
 permissions:
   contents: read
@@ -13,13 +18,14 @@ jobs:
     outputs:
       months: ${{ steps.dates.outputs.months }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - id: dates
+        env:
+          HISTORY_ONLY: ${{ inputs.history_only }}
         run: |
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import datetime, json, zoneinfo
-          today = datetime.datetime.now(zoneinfo.ZoneInfo("Asia/Hong_Kong"))
-          print('months=' + json.dumps([f"{today.year}-{m:02d}" for m in range(1, today.month + 1)]))
-          PY
+          echo "months=$(python3 collect_market.py --months)" >> "$GITHUB_OUTPUT"
 
   collect:
     needs: calendar
@@ -27,7 +33,7 @@ jobs:
     timeout-minutes: 50
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 10
       matrix:
         month: ${{ fromJSON(needs.calendar.outputs.months) }}
     steps:

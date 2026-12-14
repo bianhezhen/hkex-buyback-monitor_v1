@@ -151,10 +151,10 @@ _RE_TREASURY = re.compile(
 # The ``(a)`` marker appears in boilerplate footnotes too, so anchor on
 # the full label "...購回股份的數目 (a) <num>".
 _RE_YTD_SHARES = re.compile(
-    r"根據購回授權在[^\n]*?購回股份的數目\s*\(a\)\s*" + _NUM,
+    r"(?:根據購回授權在[^\n]*?購回股份|在貴交易所購回該等證券)的數目\s*\(a\)\s*" + _NUM,
 )
 _RE_YTD_PCT = re.compile(
-    r"佔購回授權的決議獲通過當日.*?百分比\s*([\d.]+)\s*%",
+    r"(?:佔購回授權的決議獲通過當日|購回的證券佔於普通決議案通過時).*?百分比\s*([\d.]+)\s*%",
     re.S,
 )
 

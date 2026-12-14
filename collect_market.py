@@ -3,6 +3,7 @@
 import calendar
 import json
 import logging
+import os
 import sys
 from dataclasses import asdict
 from datetime import date, datetime
@@ -10,11 +11,16 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from fetch_buyback import fetch_buyback_all
-from generate_detail_html import parse_items_to_details
+def market_months(today: date) -> list[str]:
+    """Whole months covering a rolling five-year range, including both ends."""
+    current = today.year * 12 + today.month - 1
+    return [f"{m // 12}-{m % 12 + 1:02d}" for m in range(current, current - 61, -1)]
 
 
 def collect(month: str, today: date, folder: Path = Path("market-data")) -> None:
+    from fetch_buyback import fetch_buyback_all
+    from generate_detail_html import parse_items_to_details
+
     start = date.fromisoformat(month + "-01")
     end = min(today, start.replace(day=calendar.monthrange(start.year, start.month)[1]))
     if start > end:
@@ -58,6 +64,9 @@ if __name__ == "__main__":
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
     today = datetime.now(ZoneInfo("Asia/Hong_Kong")).date()
     if sys.argv[1] == "--months":
-        print(json.dumps([f"{today.year}-{m:02d}" for m in range(1, today.month + 1)]))
+        months = market_months(today)
+        if os.getenv("HISTORY_ONLY") == "true":
+            months = [month for month in months if not month.startswith(str(today.year))]
+        print(json.dumps(months))
     else:
         collect(sys.argv[1], today)
