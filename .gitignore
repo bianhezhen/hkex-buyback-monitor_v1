@@ -1,0 +1,33 @@
+# Local configuration and private watchlists
+.env
+.env.*
+!.env.example
+*.local
+*.pem
+*.key
+*.p12
+*.pfx
+/tickers.txt
+/filter_tickers.txt
+/all_tickers_*.txt
+
+# Local reports, runtime state and tooling
+/output/
+/data/
+/market-data/
+/site/
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+.claude/
+.idea/
+.vscode/
+
+# Only the selected snapshots and their index belong in Pages.
+/docs/*
+!/docs/index.html
+!/docs/hkex_buyback_detail_20260301_20260331.html
+!/docs/hkex_buyback_20260404_20260411.html

@@ -1,0 +1,53 @@
+name: Collect HKEX filings
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  calendar:
+    runs-on: ubuntu-latest
+    outputs:
+      months: ${{ steps.dates.outputs.months }}
+    steps:
+      - id: dates
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import datetime, json, zoneinfo
+          today = datetime.datetime.now(zoneinfo.ZoneInfo("Asia/Hong_Kong"))
+          print('months=' + json.dumps([f"{today.year}-{m:02d}" for m in range(1, today.month + 1)]))
+          PY
+
+  collect:
+    needs: calendar
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        month: ${{ fromJSON(needs.calendar.outputs.months) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python3 -m pip install -r requirements.txt
+      - uses: actions/cache@v5
+        with:
+          path: market-data/${{ matrix.month }}.json
+          key: hkex-market-v1-${{ matrix.month }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: hkex-market-v1-${{ matrix.month }}-
+      - run: python3 -u collect_market.py "${{ matrix.month }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: filings-${{ matrix.month }}
+          path: market-data/${{ matrix.month }}.json
+          if-no-files-found: error
+          retention-days: 1

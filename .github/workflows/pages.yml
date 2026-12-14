@@ -1,0 +1,43 @@
+name: Publish HKEX Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@v5
+      - name: Stage only the index and two approved reports
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          for file in index.html hkex_buyback_detail_20260301_20260331.html hkex_buyback_20260404_20260411.html; do
+            test -s "docs/$file" && test ! -L "docs/$file" || exit 1
+            install -m 644 "docs/$file" "$RUNNER_TEMP/site/"
+          done
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/site
+      - id: deployment
+        uses: actions/deploy-pages@v4
